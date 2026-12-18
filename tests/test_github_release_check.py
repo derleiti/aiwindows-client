@@ -1,10 +1,21 @@
 """Offline tests for the Windows GitHub release check."""
 
+import importlib.util
+from pathlib import Path
+import sys
 import unittest
 
 import httpx
 
-from aiwindows_client.core.github_release_check import check_stable_release, select_release
+# Load the platform-neutral check without importing the Windows/Qt core package.
+_module_path = Path(__file__).resolve().parents[1] / "aiwindows_client" / "core" / "github_release_check.py"
+_spec = importlib.util.spec_from_file_location("aiwindows_github_release_check_under_test", _module_path)
+assert _spec is not None and _spec.loader is not None
+_release_check = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = _release_check
+_spec.loader.exec_module(_release_check)
+check_stable_release = _release_check.check_stable_release
+select_release = _release_check.select_release
 
 
 def make_release(tag="v1.0.3"):
