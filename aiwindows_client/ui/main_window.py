@@ -16,8 +16,8 @@ from PyQt6.QtWidgets import (
     QMessageBox, QApplication, QSizePolicy,
     QFileDialog, QDialog, QTextBrowser, QPlainTextEdit
 )
-from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal, QSettings
-from PyQt6.QtGui import QAction, QKeySequence, QIcon, QShortcut, QScreen
+from PyQt6.QtCore import Qt, QTimer, QThread, pyqtSignal, QSettings, QUrl
+from PyQt6.QtGui import QAction, QKeySequence, QIcon, QShortcut, QScreen, QDesktopServices
 import os
 import sys
 import json
@@ -207,6 +207,11 @@ class MainWindow(QMainWindow):
         # Setup focus tracking for context-aware shortcuts
         if HAS_SHORTCUT_MANAGER:
             self._setup_focus_tracking()
+
+        self._release_check_timer = None
+        self._manual_release_check = False
+        if sys.platform == "win32":
+            QTimer.singleShot(15_000, self._start_release_check)
 
     def _setup_app_icon(self):
         """Load and set application icon from main folder"""
@@ -2598,17 +2603,62 @@ CLI Agents: {len(self.cli_agents)}
         dialog.exec()
 
     def _check_updates(self):
-        """Check for updates"""
-        # For now, just show a message
-        QMessageBox.information(
-            self,
-            "Updates prüfen",
-            """<h3>AILinux Client v1.0.2</h3>
-            <p>Sie verwenden die aktuelle Version.</p>
-            <p>Updates werden automatisch über das AILinux Repository verteilt.</p>
-            <p><a href="https://ailinux.me/updates">https://ailinux.me/updates</a></p>
-            """
-        )
+        """Check GitHub without blocking the GUI or running an installer."""
+        self._start_release_check(manual=True)
+
+    def _start_release_check(self, manual=False):
+        from queue import Empty, SimpleQueue
+        from threading import Thread
+
+        from ..core.github_release_check import ReleaseCheck, check_stable_release
+        from ..version import VERSION
+
+        if manual:
+            self._manual_release_check = True
+        if self._release_check_timer is not None:
+            return
+
+        results = SimpleQueue()
+        timer = QTimer(self)
+        self._release_check_timer = timer
+
+        def check():
+            try:
+                results.put(check_stable_release(VERSION))
+            except Exception:
+                results.put(ReleaseCheck("unavailable"))
+
+        def poll():
+            try:
+                result = results.get_nowait()
+            except Empty:
+                return
+            timer.stop()
+            timer.deleteLater()
+            self._release_check_timer = None
+            requested = self._manual_release_check
+            self._manual_release_check = False
+            if result.status == "available":
+                answer = QMessageBox.question(
+                    self,
+                    "Updates prüfen",
+                    f"AIWindows Client {result.version} ist auf GitHub verfügbar. Release-Seite öffnen?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    QDesktopServices.openUrl(QUrl(result.url))
+            elif requested:
+                messages = {
+                    "up_to_date": f"Kein neueres stabiles GitHub-Release für v{VERSION}.",
+                    "no_stable": "Kein stabiles GitHub-Release veröffentlicht.",
+                    "unavailable": "Updateprüfung nicht möglich oder kein passender Windows-Installer.",
+                }
+                QMessageBox.information(self, "Updates prüfen", messages[result.status])
+
+        timer.timeout.connect(poll)
+        timer.start(150)
+        Thread(target=check, daemon=True, name="aiwindows-release-check").start()
 
     def _report_bug(self):
         """Submit a redacted diagnostics report to the central AILinux bug inbox."""
