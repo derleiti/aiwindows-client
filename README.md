@@ -27,6 +27,10 @@ pip install -r requirements.txt
 python main.py
 ```
 
+## Updates
+
+The Windows app checks GitHub shortly after startup. **Help → Check for Updates** runs the same check manually. A matching newer stable release offers to open its official release page; the app does not download or run the installer. Pre-releases and portable/CI artifacts are not update candidates. Existing installations are not changed when GitHub is unavailable or no compatible installer is published.
+
 ## Backend
 
 Benötigt Zugang zum AILinux/TriForce Backend:
